@@ -31,6 +31,7 @@ const initialState = {
   settings: { ...window.LocalStore.DEFAULT_DB.settings },
   ddays: [],
   studentRecords: {},
+  pointLog: [],
 };
 
 function reducer(state, action) {
@@ -74,8 +75,14 @@ function reducer(state, action) {
           [action.payload.studentId]: { ...state.attendance[action.payload.studentId], status: action.payload.status, note: action.payload.note || '', id: action.payload.id || state.attendance[action.payload.studentId]?.id },
         },
       };
-    case 'UPDATE_POINTS':
-      return { ...state, students: state.students.map(s => s.id === action.payload.studentId ? { ...s, points: Math.max(0, s.points + action.payload.amount) } : s) };
+    case 'UPDATE_POINTS': {
+      const target = state.students.find(s => s.id === action.payload.studentId);
+      if (!target) return state;
+      const before = target.points || 0, after = Math.max(0, before + action.payload.amount), delta = after - before;
+      const log = delta ? [{ id: generateUUID(), studentId: target.id, name: target.name, amount: delta, date: toISODate(new Date()), ts: Date.now() }, ...(state.pointLog || [])].slice(0, 300) : (state.pointLog || []);
+      return { ...state, pointLog: log, students: state.students.map(s => s.id === target.id ? { ...s, points: after } : s) };
+    }
+    case 'SET_POINT_LOG': return { ...state, pointLog: action.payload };
     case 'RESET_POINTS':
       return { ...state, students: state.students.map(s => s.id === action.payload.studentId ? { ...s, points: 0 } : s) };
     case 'ADD_ANNOUNCEMENT': return { ...state, announcements: [action.payload, ...state.announcements] };
@@ -230,6 +237,7 @@ function AppProvider({ children }) {
     dispatch({ type: 'SET_NEWSLETTERS', payload: db.newsletters || [] });
     dispatch({ type: 'SET_WEEKLY_PLANS_BULK', payload: db.weeklyPlans || {} });
     dispatch({ type: 'SET_STUDENT_RECORDS', payload: db.studentRecords || {} });
+    dispatch({ type: 'SET_POINT_LOG', payload: db.pointLog || [] });
 
     const attendanceByDate = db.attendance || {};
     dispatch({ type: 'SET_MONTHLY_ATTENDANCE', payload: attendanceByDate });
@@ -342,7 +350,7 @@ function AppProvider({ children }) {
       const payload = {
         students: state.students, attendance: state.monthlyAttendance, announcements: state.announcements,
         assignments: state.assignments, ddays: state.ddays, polls: state.polls, newsletters: state.newsletters,
-        quickLinks: state.quickLinks, weeklyPlans: state.weeklyPlans, studentRecords: state.studentRecords,
+        quickLinks: state.quickLinks, weeklyPlans: state.weeklyPlans, studentRecords: state.studentRecords, pointLog: state.pointLog,
         settings: state.settings,
       };
       writeQueue.current = writeQueue.current
@@ -1467,7 +1475,7 @@ function DashboardPage() {
    =================================================================== */
 function StudentsPage() {
   const { state, dispatch, showToast, updatePoints, resetPoints, updateStudent, bulkUpdateStudents, addStudentRecord, deleteStudentRecord } = useApp();
-  const { students, isAdmin, studentRecords, assignments: rawAssignments, settings } = state;
+  const { students, isAdmin, studentRecords, assignments: rawAssignments, settings, pointLog } = state;
   // 최신 과제가 왼쪽 열에 먼저 (만든 날짜, 없으면 마감일 기준 / 같으면 나중에 추가한 것 먼저)
   const assignments = useMemo(() => [...rawAssignments].reverse().sort((a, b) => String(b.createdAt || b.dueDate || '').slice(0, 10).localeCompare(String(a.createdAt || a.dueDate || '').slice(0, 10))), [rawAssignments]);  const [activeTab, setActiveTab] = useState('list');
   const [evalType, setEvalType] = useState('전체'); // 학습평가 표: 전체 / 체크 / 과제 / 수행평가
@@ -1549,11 +1557,13 @@ function StudentsPage() {
     const lines = bulkNames.split('\n').map(l => l.trim()).filter(l => l);
     if (lines.length === 0) { showToast('입력된 내용이 없습니다.', 'error'); return; }
     const newStudents = lines.map((line, i) => {
-      const parts = line.split(/[\t,]+/).map(p => p.trim());
-      const existing = students.find(s => s.number === i + 1);
+      let parts = line.split(/[\t,]+/).map(p => p.trim());
+      let num = i + 1;
+      if (/^\d+$/.test(parts[0]) && parts.length > 1) { num = parseInt(parts[0], 10); parts = parts.slice(1); } // 번호를 직접 적은 경우(전출 등으로 번호가 비는 경우)
+      const existing = students.find(s => s.name === parts[0]) || students.find(s => s.number === num);
       let gender = 'M';
       if (parts[1]) { const g = parts[1].toUpperCase(); if (g === 'F' || g === '여') gender = 'F'; }
-      return { ...existing, id: existing ? existing.id : generateUUID(), number: i + 1, name: parts[0] || `학생${i + 1}`, gender, birthday: normalizeBirthday(parts[2]) || (existing ? existing.birthday : ''), points: existing ? existing.points : 0, group: existing ? existing.group : Math.ceil((i + 1) / 4) };
+      return { ...existing, id: existing ? existing.id : generateUUID(), number: num, name: parts[0] || `학생${num}`, gender, birthday: normalizeBirthday(parts[2]) || (existing ? existing.birthday : ''), points: existing ? existing.points : 0, group: existing ? existing.group : Math.ceil(num / 4) };
     });
     dispatch({ type: 'SET_STUDENTS', payload: newStudents });
     bulkUpdateStudents(newStudents);
@@ -1568,10 +1578,11 @@ function StudentsPage() {
       const data = await parseStudentExcel(file);
       if (data.length === 0) { showToast('데이터가 없습니다.', 'error'); return; }
       const newStudents = data.map((row, i) => {
-        const existing = students.find(s => s.number === i + 1);
+        const num = parseInt(row['번호'], 10) || (i + 1); // '번호' 열이 있으면 그 번호대로
+        const existing = students.find(s => s.name === row['이름']) || students.find(s => s.number === num);
         let gender = 'M';
         if (row['성별']) { const g = String(row['성별']).toUpperCase(); if (g === 'F' || g === '여') gender = 'F'; }
-        return { ...existing, id: existing ? existing.id : generateUUID(), number: i + 1, name: row['이름'] || `학생${i + 1}`, gender, birthday: normalizeBirthday(row['생일']) || (existing ? existing.birthday : ''), parentPhone: row['연락처'] || (existing ? existing.parentPhone : ''), points: existing ? existing.points : 0, group: existing ? existing.group : Math.ceil((i + 1) / 4) };
+        return { ...existing, id: existing ? existing.id : generateUUID(), number: num, name: row['이름'] || `학생${num}`, gender, birthday: normalizeBirthday(row['생일']) || (existing ? existing.birthday : ''), parentPhone: row['연락처'] || (existing ? existing.parentPhone : ''), points: existing ? existing.points : 0, group: existing ? existing.group : Math.ceil(num / 4) };
       });
       dispatch({ type: 'SET_STUDENTS', payload: newStudents });
       bulkUpdateStudents(newStudents);
@@ -1631,13 +1642,14 @@ function StudentsPage() {
               <div className="stu-admin">
                 <button type="button" className="btn btn-secondary btn-sm" onClick={downloadStudentTemplate}>양식 받기</button>
                 <label className="btn btn-secondary btn-sm stu-upload">엑셀 올리기<input type="file" accept=".xlsx, .xls" className="sr-only" onChange={handleExcelUpload} /></label>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => { const existingNames = students.map(s => `${s.name}\t${s.gender || ''}\t${s.birthday || ''}`).join('\n'); setBulkNames(existingNames); setShowBulkModal(true); }}>명단 한 번에 고치기</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => { const existingNames = [...students].sort((x, y) => Number(x.number) - Number(y.number)).map(s => `${s.number}\t${s.name}\t${s.gender || ''}\t${s.birthday || ''}`).join('\n'); setBulkNames(existingNames); setShowBulkModal(true); }}>명단 한 번에 고치기</button>
               </div>
             )}
           </div>
 
           {view === 'card' && (
             filtered.length ? (
+              <div className="stu-card-layout">
               <ul className="stu-grid">
                 {filtered.map(s => (
                   <li key={s.id} className="stu-card" data-tone={genderTone(s.gender)}>
@@ -1663,6 +1675,21 @@ function StudentsPage() {
                   </li>
                 ))}
               </ul>
+              <aside className="stu-star-log" aria-label="별 변화 기록">
+                <h3>최근 별 변화</h3>
+                {(pointLog || []).length ? (
+                  <ul>
+                    {pointLog.slice(0, 40).map(l => (
+                      <li key={l.id}>
+                        <span className="stu-star-name">{(students.find(x => x.id === l.studentId) || {}).name || l.name}</span>
+                        <span className={`stu-star-amt num ${l.amount > 0 ? 'is-up' : 'is-down'}`}>{l.amount > 0 ? '+' : ''}{l.amount}</span>
+                        <span className="stu-star-date num">{l.date.slice(5).replace('-', '/')}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="stu-star-empty">아직 기록이 없어요.</p>}
+              </aside>
+              </div>
             ) : <div className="wcard wcard-empty stu-empty">{search ? `“${search}”에 맞는 학생이 없어요.` : '아직 학생이 없어요. 엑셀로 명단을 올려 주세요.'}</div>
           )}
 
@@ -1911,11 +1938,11 @@ function StudentsPage() {
 
       {showBulkModal && (
         <div className="modal-overlay" {...overlayClose(() => setShowBulkModal(false))}>
-          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '450px' }}>
+          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '760px', width: '94vw' }}>
             <div className="modal-header"><h3 className="modal-title">명단 한 번에 고치기</h3><button className="modal-close" onClick={() => setShowBulkModal(false)}>&times;</button></div>
             <div className="modal-body">
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>한 줄에 한 명씩 탭(Tab)이나 쉼표(,)로 구분하여 <strong>이름, 성별(M/F), 생일(YYYY-MM-DD)</strong>을 입력하세요.<br />(예: <code>김학생, M, 2014-05-01</code>)</p>
-              <textarea className="form-input" value={bulkNames} onChange={e => setBulkNames(e.target.value)} rows="15" style={{ resize: 'vertical', fontFamily: 'monospace', lineHeight: '1.8' }} placeholder={'이름\t성별\t생일'} />
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>한 줄에 한 명씩 탭(Tab)이나 쉼표(,)로 구분하여 <strong>번호, 이름, 성별(M/F), 생일(YYYY-MM-DD)</strong>을 입력하세요.<br />(예: <code>3, 김학생, M, 2014-05-01</code>)<br />전출 등으로 비는 번호는 건너뛰고 적으세요. 번호를 지우면 위에서부터 1, 2, 3… 순서예요. 이름이 같은 학생은 별 개수가 그대로 유지돼요.</p>
+              <textarea className="form-input" value={bulkNames} onChange={e => setBulkNames(e.target.value)} rows="22" wrap="off" style={{ resize: 'vertical', fontFamily: 'monospace', lineHeight: '1.8', whiteSpace: 'pre', overflowX: 'auto', tabSize: 12, MozTabSize: 12, height: 'min(62vh, 640px)' }} placeholder={'번호\t이름\t성별\t생일'} />
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}><button className="btn btn-secondary" onClick={() => setShowBulkModal(false)}>취소</button><button className="btn btn-primary" onClick={handleBulkUpdate}>저장</button></div>
             </div>
           </div>

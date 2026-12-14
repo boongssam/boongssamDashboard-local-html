@@ -15,6 +15,7 @@ const DEFAULT_DB = {
   quickLinks: [],
   weeklyPlans: {},
   studentRecords: {},
+  pointLog: [],
   settings: {
     darkMode: false,
     fontSize: 'medium',
@@ -76,17 +77,28 @@ async function pickFolder() {
   const handle = await window.showDirectoryPicker();
   await ensurePermission(handle, true);
   try { await navigator.storage.persist(); } catch (e) { /* 지원 안 해도 무방 */ }
-  await saveHandle(handle);
+  // 브라우저 저장소가 멈춰 있어도 폴더는 이번 접속 동안 쓸 수 있게, 저장은 3초만 기다림 (다음 접속 때는 폴더를 다시 골라야 함)
+  try {
+    await Promise.race([saveHandle(handle), new Promise((_, rej) => setTimeout(() => rej(new Error('저장 시간 초과')), 3000))]);
+  } catch (e) { console.warn('폴더 정보를 브라우저에 저장하지 못했어요:', e); }
   return handle;
 }
 
 /* 저장해둔 폴더가 있으면 반환, 권한이 끊겼으면 재요청(사용자 클릭 필요) */
 async function getActiveFolder() {
-  const handle = await loadSavedHandle();
-  if (!handle) return null;
-  const ok = await ensurePermission(handle, false);
-  if (ok) return handle;
-  return { needsReconnect: true, handle };
+  // 브라우저 저장소가 응답하지 않으면 '불러오는 중...' 에서 영영 멈추므로, 6초 안에 못 읽으면 폴더 선택 화면으로 넘김
+  const stuck = new Promise((resolve) => setTimeout(() => {
+    console.warn('저장된 폴더 정보를 읽지 못해 폴더 선택 화면으로 넘어갑니다.');
+    resolve(null);
+  }, 6000));
+  const read = (async () => {
+    const handle = await loadSavedHandle();
+    if (!handle) return null;
+    const ok = await ensurePermission(handle, false);
+    if (ok) return handle;
+    return { needsReconnect: true, handle };
+  })();
+  return Promise.race([read, stuck]);
 }
 
 async function reconnectFolder(handle) {
@@ -489,7 +501,7 @@ window.GeminiApi = { generateBehaviorSummary };
 
 /* ===================== 엑셀(학생 명단) ===================== */
 function downloadStudentTemplate() {
-  const templateData = [{ 이름: '홍길동', 성별: 'M', 생일: '2014-01-01', 연락처: '010-0000-0000' }];
+  const templateData = [{ 번호: 1, 이름: '홍길동', 성별: 'M', 생일: '2014-01-01', 연락처: '010-0000-0000' }];
   const ws = XLSX.utils.json_to_sheet(templateData);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, '학생명단');

@@ -72,7 +72,8 @@ const initialState = {
     ...window.LocalStore.DEFAULT_DB.settings
   },
   ddays: [],
-  studentRecords: {}
+  studentRecords: {},
+  pointLog: []
 };
 function reducer(state, action) {
   switch (action.type) {
@@ -177,12 +178,33 @@ function reducer(state, action) {
         }
       };
     case 'UPDATE_POINTS':
+      {
+        const target = state.students.find(s => s.id === action.payload.studentId);
+        if (!target) return state;
+        const before = target.points || 0,
+          after = Math.max(0, before + action.payload.amount),
+          delta = after - before;
+        const log = delta ? [{
+          id: generateUUID(),
+          studentId: target.id,
+          name: target.name,
+          amount: delta,
+          date: toISODate(new Date()),
+          ts: Date.now()
+        }, ...(state.pointLog || [])].slice(0, 300) : state.pointLog || [];
+        return {
+          ...state,
+          pointLog: log,
+          students: state.students.map(s => s.id === target.id ? {
+            ...s,
+            points: after
+          } : s)
+        };
+      }
+    case 'SET_POINT_LOG':
       return {
         ...state,
-        students: state.students.map(s => s.id === action.payload.studentId ? {
-          ...s,
-          points: Math.max(0, s.points + action.payload.amount)
-        } : s)
+        pointLog: action.payload
       };
     case 'RESET_POINTS':
       return {
@@ -600,6 +622,10 @@ function AppProvider({
       type: 'SET_STUDENT_RECORDS',
       payload: db.studentRecords || {}
     });
+    dispatch({
+      type: 'SET_POINT_LOG',
+      payload: db.pointLog || []
+    });
     const attendanceByDate = db.attendance || {};
     dispatch({
       type: 'SET_MONTHLY_ATTENDANCE',
@@ -802,6 +828,7 @@ function AppProvider({
         quickLinks: state.quickLinks,
         weeklyPlans: state.weeklyPlans,
         studentRecords: state.studentRecords,
+        pointLog: state.pointLog,
         settings: state.settings
       };
       writeQueue.current = writeQueue.current.then(() => writeDb(folder, payload)).catch(err => {
@@ -3164,7 +3191,8 @@ function StudentsPage() {
     isAdmin,
     studentRecords,
     assignments: rawAssignments,
-    settings
+    settings,
+    pointLog
   } = state;
   // 최신 과제가 왼쪽 열에 먼저 (만든 날짜, 없으면 마감일 기준 / 같으면 나중에 추가한 것 먼저)
   const assignments = useMemo(() => [...rawAssignments].reverse().sort((a, b) => String(b.createdAt || b.dueDate || '').slice(0, 10).localeCompare(String(a.createdAt || a.dueDate || '').slice(0, 10))), [rawAssignments]);
@@ -3318,8 +3346,13 @@ function StudentsPage() {
       return;
     }
     const newStudents = lines.map((line, i) => {
-      const parts = line.split(/[\t,]+/).map(p => p.trim());
-      const existing = students.find(s => s.number === i + 1);
+      let parts = line.split(/[\t,]+/).map(p => p.trim());
+      let num = i + 1;
+      if (/^\d+$/.test(parts[0]) && parts.length > 1) {
+        num = parseInt(parts[0], 10);
+        parts = parts.slice(1);
+      } // 번호를 직접 적은 경우(전출 등으로 번호가 비는 경우)
+      const existing = students.find(s => s.name === parts[0]) || students.find(s => s.number === num);
       let gender = 'M';
       if (parts[1]) {
         const g = parts[1].toUpperCase();
@@ -3328,12 +3361,12 @@ function StudentsPage() {
       return {
         ...existing,
         id: existing ? existing.id : generateUUID(),
-        number: i + 1,
-        name: parts[0] || `학생${i + 1}`,
+        number: num,
+        name: parts[0] || `학생${num}`,
         gender,
         birthday: normalizeBirthday(parts[2]) || (existing ? existing.birthday : ''),
         points: existing ? existing.points : 0,
-        group: existing ? existing.group : Math.ceil((i + 1) / 4)
+        group: existing ? existing.group : Math.ceil(num / 4)
       };
     });
     dispatch({
@@ -3355,7 +3388,8 @@ function StudentsPage() {
         return;
       }
       const newStudents = data.map((row, i) => {
-        const existing = students.find(s => s.number === i + 1);
+        const num = parseInt(row['번호'], 10) || i + 1; // '번호' 열이 있으면 그 번호대로
+        const existing = students.find(s => s.name === row['이름']) || students.find(s => s.number === num);
         let gender = 'M';
         if (row['성별']) {
           const g = String(row['성별']).toUpperCase();
@@ -3364,13 +3398,13 @@ function StudentsPage() {
         return {
           ...existing,
           id: existing ? existing.id : generateUUID(),
-          number: i + 1,
-          name: row['이름'] || `학생${i + 1}`,
+          number: num,
+          name: row['이름'] || `학생${num}`,
           gender,
           birthday: normalizeBirthday(row['생일']) || (existing ? existing.birthday : ''),
           parentPhone: row['연락처'] || (existing ? existing.parentPhone : ''),
           points: existing ? existing.points : 0,
-          group: existing ? existing.group : Math.ceil((i + 1) / 4)
+          group: existing ? existing.group : Math.ceil(num / 4)
         };
       });
       dispatch({
@@ -3518,11 +3552,13 @@ function StudentsPage() {
     type: "button",
     className: "btn btn-secondary btn-sm",
     onClick: () => {
-      const existingNames = students.map(s => `${s.name}\t${s.gender || ''}\t${s.birthday || ''}`).join('\n');
+      const existingNames = [...students].sort((x, y) => Number(x.number) - Number(y.number)).map(s => `${s.number}\t${s.name}\t${s.gender || ''}\t${s.birthday || ''}`).join('\n');
       setBulkNames(existingNames);
       setShowBulkModal(true);
     }
-  }, "\uBA85\uB2E8 \uD55C \uBC88\uC5D0 \uACE0\uCE58\uAE30"))), view === 'card' && (filtered.length ? /*#__PURE__*/React.createElement("ul", {
+  }, "\uBA85\uB2E8 \uD55C \uBC88\uC5D0 \uACE0\uCE58\uAE30"))), view === 'card' && (filtered.length ? /*#__PURE__*/React.createElement("div", {
+    className: "stu-card-layout"
+  }, /*#__PURE__*/React.createElement("ul", {
     className: "stu-grid"
   }, filtered.map(s => /*#__PURE__*/React.createElement("li", {
     key: s.id,
@@ -3570,7 +3606,20 @@ function StudentsPage() {
   }, /*#__PURE__*/React.createElement(Icon, {
     name: "plus",
     size: 16
-  }))))))) : /*#__PURE__*/React.createElement("div", {
+  }))))))), /*#__PURE__*/React.createElement("aside", {
+    className: "stu-star-log",
+    "aria-label": "\uBCC4 \uBCC0\uD654 \uAE30\uB85D"
+  }, /*#__PURE__*/React.createElement("h3", null, "\uCD5C\uADFC \uBCC4 \uBCC0\uD654"), (pointLog || []).length ? /*#__PURE__*/React.createElement("ul", null, pointLog.slice(0, 40).map(l => /*#__PURE__*/React.createElement("li", {
+    key: l.id
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "stu-star-name"
+  }, (students.find(x => x.id === l.studentId) || {}).name || l.name), /*#__PURE__*/React.createElement("span", {
+    className: `stu-star-amt num ${l.amount > 0 ? 'is-up' : 'is-down'}`
+  }, l.amount > 0 ? '+' : '', l.amount), /*#__PURE__*/React.createElement("span", {
+    className: "stu-star-date num"
+  }, l.date.slice(5).replace('-', '/'))))) : /*#__PURE__*/React.createElement("p", {
+    className: "stu-star-empty"
+  }, "\uC544\uC9C1 \uAE30\uB85D\uC774 \uC5C6\uC5B4\uC694."))) : /*#__PURE__*/React.createElement("div", {
     className: "wcard wcard-empty stu-empty"
   }, search ? `“${search}”에 맞는 학생이 없어요.` : '아직 학생이 없어요. 엑셀로 명단을 올려 주세요.')), view === 'table' && /*#__PURE__*/React.createElement("div", {
     className: "wk-card"
@@ -4072,7 +4121,8 @@ function StudentsPage() {
     className: "modal",
     onClick: e => e.stopPropagation(),
     style: {
-      maxWidth: '450px'
+      maxWidth: '760px',
+      width: '94vw'
     }
   }, /*#__PURE__*/React.createElement("div", {
     className: "modal-header"
@@ -4089,17 +4139,23 @@ function StudentsPage() {
       color: 'var(--text-secondary)',
       marginBottom: '0.75rem'
     }
-  }, "\uD55C \uC904\uC5D0 \uD55C \uBA85\uC529 \uD0ED(Tab)\uC774\uB098 \uC27C\uD45C(,)\uB85C \uAD6C\uBD84\uD558\uC5EC ", /*#__PURE__*/React.createElement("strong", null, "\uC774\uB984, \uC131\uBCC4(M/F), \uC0DD\uC77C(YYYY-MM-DD)"), "\uC744 \uC785\uB825\uD558\uC138\uC694.", /*#__PURE__*/React.createElement("br", null), "(\uC608: ", /*#__PURE__*/React.createElement("code", null, "\uAE40\uD559\uC0DD, M, 2014-05-01"), ")"), /*#__PURE__*/React.createElement("textarea", {
+  }, "\uD55C \uC904\uC5D0 \uD55C \uBA85\uC529 \uD0ED(Tab)\uC774\uB098 \uC27C\uD45C(,)\uB85C \uAD6C\uBD84\uD558\uC5EC ", /*#__PURE__*/React.createElement("strong", null, "\uBC88\uD638, \uC774\uB984, \uC131\uBCC4(M/F), \uC0DD\uC77C(YYYY-MM-DD)"), "\uC744 \uC785\uB825\uD558\uC138\uC694.", /*#__PURE__*/React.createElement("br", null), "(\uC608: ", /*#__PURE__*/React.createElement("code", null, "3, \uAE40\uD559\uC0DD, M, 2014-05-01"), ")", /*#__PURE__*/React.createElement("br", null), "\uC804\uCD9C \uB4F1\uC73C\uB85C \uBE44\uB294 \uBC88\uD638\uB294 \uAC74\uB108\uB6F0\uACE0 \uC801\uC73C\uC138\uC694. \uBC88\uD638\uB97C \uC9C0\uC6B0\uBA74 \uC704\uC5D0\uC11C\uBD80\uD130 1, 2, 3\u2026 \uC21C\uC11C\uC608\uC694. \uC774\uB984\uC774 \uAC19\uC740 \uD559\uC0DD\uC740 \uBCC4 \uAC1C\uC218\uAC00 \uADF8\uB300\uB85C \uC720\uC9C0\uB3FC\uC694."), /*#__PURE__*/React.createElement("textarea", {
     className: "form-input",
     value: bulkNames,
     onChange: e => setBulkNames(e.target.value),
-    rows: "15",
+    rows: "22",
+    wrap: "off",
     style: {
       resize: 'vertical',
       fontFamily: 'monospace',
-      lineHeight: '1.8'
+      lineHeight: '1.8',
+      whiteSpace: 'pre',
+      overflowX: 'auto',
+      tabSize: 12,
+      MozTabSize: 12,
+      height: 'min(62vh, 640px)'
     },
-    placeholder: '이름\t성별\t생일'
+    placeholder: '번호\t이름\t성별\t생일'
   }), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',

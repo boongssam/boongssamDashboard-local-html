@@ -1144,3 +1144,53 @@ body.has-full-tool { overflow: hidden; }
 .brk-full-quiet { color: var(--ink-4); }
 .brk-full-quiet button, .brk-full-close { border-color: var(--line); background: var(--surface); color: var(--ink-3); }
 .brk-full-quiet button:hover, .brk-full-close:hover { background: var(--carrot-wash); color: var(--carrot-ink); }
+
+/* 학급도구: 4개 카드를 한눈에 (컴팩트 크기) */
+.tools-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; align-items: start; }
+.tool-card:not(.is-full) { padding: 0.875rem; }
+.tool-card:not(.is-full) .tool-card-header { flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+.tool-card:not(.is-full) .tool-emoji { font-size: 1.5rem; }
+.tool-card:not(.is-full) .tool-title { font-size: 0.9375rem; }
+.tool-card:not(.is-full) .tool-desc { font-size: 0.6875rem; }
+.tool-card:not(.is-full) .tool-fs-btn { margin-left: 0; padding: 0 10px; min-height: 30px; font-size: 12px; }
+.tool-card:not(.is-full) .roulette-wheel { width: 120px; height: 120px; margin-bottom: 0.75rem; }
+.tool-card:not(.is-full) .roulette-result { font-size: 1.125rem; }
+.tool-card:not(.is-full) .picker-count { margin-bottom: 0.5rem; }
+.tool-card:not(.is-full) .picker-history { margin-top: 0.5rem; }
+.tool-card:not(.is-full) .timer-activity { font-size: 0.8125rem; padding: 6px 10px; margin-bottom: 0.5rem; }
+.tool-card:not(.is-full) .timer-mode-toggle { margin-bottom: 0.5rem; }
+.tool-card:not(.is-full) .timer-mode-btn { padding: 0.3rem 0.6rem; font-size: 0.75rem; }
+.tool-card:not(.is-full) .timer-display { font-size: 2rem; margin-bottom: 0.625rem; letter-spacing: 0; }
+.tool-card:not(.is-full) .timer-presets { gap: 0.3rem; margin-bottom: 0.5rem; }
+.tool-card:not(.is-full) .timer-preset { padding: 0.3rem 0.55rem; font-size: 0.6875rem; }
+.tool-card:not(.is-full) .timer-controls { gap: 0.4rem; flex-wrap: wrap; }
+.tool-card:not(.is-full) .btn { min-height: 32px; padding: 0.25rem 0.75rem; }
+.tool-card:not(.is-full) .btn-lg { min-height: 36px; font-size: 0.8125rem; }
+.tool-card:not(.is-full) .group-settings { gap: 0.5rem; margin-bottom: 0.75rem; }
+.tool-card:not(.is-full) .groups-result { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.75rem; max-height: 320px; overflow: auto; }
+.tool-card:not(.is-full) .group-card { padding: 0.5rem; }
+.tool-card:not(.is-full) .poll-form { padding: 0.625rem; margin-bottom: 0.75rem; }
+.tool-card:not(.is-full) .poll-active { padding: 0.625rem; margin-top: 0.5rem; }
+@media (max-width: 1100px) { .tools-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .tools-grid { grid-template-columns: 1fr; } }
+
+/* 학급도구: 카드 크기 통일 */
+.tools-grid { align-items: stretch; grid-auto-rows: 400px; }
+.tool-card:not(.is-full) { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto; }
+.tool-card:not(.is-full) > :not(.tool-card-header) { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
+.tool-card:not(.is-full) .groups-result { max-height: none; }
+.tool-card:not(.is-full) .group-maker, .tool-card:not(.is-full) .poll-container { justify-content: flex-start; }
+
+/* 학생 카드 오른쪽: 별 변화 기록 */
+.stu-card-layout { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 1rem; align-items: start; }
+.stu-star-log { position: sticky; top: 1rem; max-height: 70vh; overflow-y: auto; padding: 0.9rem 1rem; border: 1px solid var(--border, #e5e7eb); border-radius: 12px; background: var(--surface, #fff); }
+.stu-star-log h3 { margin: 0 0 0.6rem; font-size: 0.95rem; }
+.stu-star-log ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.stu-star-log li { display: flex; align-items: baseline; gap: 0.5rem; font-size: 0.85rem; }
+.stu-star-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stu-star-amt { font-weight: 700; }
+.stu-star-amt.is-up { color: #16a34a; }
+.stu-star-amt.is-down { color: #dc2626; }
+.stu-star-date { color: var(--text-secondary, #6b7280); font-size: 0.78rem; }
+.stu-star-empty { margin: 0; font-size: 0.82rem; color: var(--text-secondary, #6b7280); }
+@media (max-width: 900px) { .stu-card-layout { grid-template-columns: 1fr; } .stu-star-log { position: static; max-height: none; } }
